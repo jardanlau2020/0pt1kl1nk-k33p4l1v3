@@ -2,12 +2,26 @@ name: OptikLink Keepalive
 
 # 2026-10-14 新建；2026-11-23 改版（砍 dashboard 層 Discord OAuth，只留面板 API 軌）。
 #
-# 站方規則（ToS 原文）：免費機要「每 3 日登入一次主 dashboard」，否則伺服器會
-# 變 offline、連續 7 日冇登入就會刪機。舊版為咗滿足呢條，做咗 dashboard 層
-# （Discord OAuth + 有頭瀏覽器過 Quick Verification），但實測個結構係
-# 「Discord token 一失效就整條線報紅 → 要人手換 token 才綠」（11-19 / 11-21 / 11-23
-# 同因第 3 次以上），而面板 Pterodactyl Client API Key 一直有效、實例一直在跑。
-# 故 2026-11-23 起改為單軌：只跑面板層，判據 = 面板 API 正常 + 實例 running/starting。
+# ── 為什麼原本要有 dashboard 層（以下係判據依據，唔好刪）────────────────────
+# 站方規則（ToS 原文）：
+#   > Login once every 3 days to keep your free servers online … otherwise in
+#   > 7 days our system will delete your servers completely.
+#   > **Logging into the game panel does not count — YOU MUST login to the
+#   >  main dashboard.**
+# 即係：**登入遊戲面板唔算數**，要登入主 dashboard（`optiklink.net`，Discord OAuth）。
+# 舊版就係為咗滿足呢句，做咗 dashboard 層：Discord OAuth 換會話 +
+# 有頭瀏覽器過 Quick Verification。
+#
+# ── 為什麼 2026-11-23 砍走（按總管指示）────────────────────────────────────
+# 實跑一個月，個結構變成「Discord token 一失效就整條線報紅 → 有人手動換 token
+# 才轉綠」（11-19 / 11-21 / 11-23 同因第 3 次以上），而同一時刻面板
+# Pterodactyl Client API Key 一直有效、實例一直 running。故改為單軌：
+# 判據 = 面板 API 正常 + 實例 running/starting。
+#
+# ⚠️ **風險未消**：上面嗰句 ToS 明文寫「登入遊戲面板唔算」，即係面板側證據
+#   天然唔可以豁免 dashboard 登入要求。本改動係按總管指示執行，**需要至少
+#   3–7 日實測**（睇實例有冇變 offline / 被刪）才能確認站方係唔係真嘅只認
+#   dashboard 登入。實測期內如見 offline，即刻討論加返 guard。
 #
 # 仍然每 2 日跑一次（留足緩衝）—— UTC 03:00 = 北京 11:00。
 on:

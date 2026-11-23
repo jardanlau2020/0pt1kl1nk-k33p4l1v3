@@ -37,6 +37,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import requests
 
@@ -58,6 +59,10 @@ ACCOUNT_PREFIXES = (("OptikLink01", "OPTIKLINK01"), ("OptikLink02", "OPTIKLINK02
 #: 實例「算活著」的狀態。starting = 剛剛被 track_panel 發開機指令，正在起，
 # 唔應該當失敗（每日第一輪幾乎必然見到 starting）。
 _ALIVE_STATES = ("running", "starting")
+
+#: 發開機指令之後等幾秒再重讀狀態（見 track_panel 內註解）。
+#: 可用 OPTIKLINK_POWER_SETTLE_SEC 覆蓋；設 0 = 唔等、直接跳過重讀。
+POWER_SETTLE_SEC = int(env.get("OPTIKLINK_POWER_SETTLE_SEC", "15"))
 
 
 def _accounts() -> list[dict]:
@@ -93,6 +98,17 @@ def _panel_get(path: str, key: str, timeout: int = 25):
     return requests.get(f"{PANEL}{path}",
                         headers=_headers({"Authorization": f"Bearer {key}"}),
                         timeout=timeout)
+
+
+def _read_state(sid: str, key: str) -> tuple[str, int]:
+    """讀一台實例嘅 current_state，回 (state, uptime_ms)。讀唔到回 ("unknown", 0)。"""
+    try:
+        st = _panel_get(f"/api/client/servers/{sid}/resources",
+                        key).json().get("attributes", {})
+        return (st.get("current_state") or "unknown",
+                int((st.get("resources") or {}).get("uptime") or 0))
+    except Exception:
+        return "unknown", 0
 
 
 def track_panel(report: RenewReport, acc: dict) -> str:
@@ -150,13 +166,7 @@ def track_panel(report: RenewReport, acc: dict) -> str:
     sid = a["identifier"]
     name = a.get("name") or sid
 
-    state, uptime = "unknown", 0
-    try:
-        st = _panel_get(f"/api/client/servers/{sid}/resources", acc["key"]).json().get("attributes", {})
-        state = st.get("current_state") or "unknown"
-        uptime = int((st.get("resources") or {}).get("uptime") or 0)
-    except Exception:
-        pass
+    state, uptime = _read_state(sid, acc["key"])
 
     row = f"{label} · {name}"
     if state in _ALIVE_STATES:
@@ -173,13 +183,29 @@ def track_panel(report: RenewReport, acc: dict) -> str:
                                                 "Content-Type": "application/json"}),
                               data=json.dumps({"signal": "start"}),
                               timeout=25)
-            if p.status_code in (200, 204):
-                report.add(row, Outcome.RENEWED, detail=f"伺服器原本 {state} → 已發開機指令")
-            else:
-                report.add(row, Outcome.UNKNOWN,
-                           detail=f"開機指令回 HTTP {p.status_code}（原本 {state}）")
         except Exception as exc:
             report.add(row, Outcome.UNKNOWN, detail=f"開機指令失敗（{type(exc).__name__}）")
+            return sid
+        if p.status_code not in (200, 204):
+            report.add(row, Outcome.UNKNOWN,
+                       detail=f"開機指令回 HTTP {p.status_code}（原本 {state}）")
+            return sid
+        # 2026-11-23（冷王复核 #2 第①处）：「指令已發出」≠「狀態已恢復」。
+        # 原本只要開機指令回 200/204 就寫 RENEWED（✅ 已保活）—— 等於給一台
+        # 仍然 offline 嘅機器發綠燈，同本檔自己嘅判據（實例 current_state ∈
+        # _ALIVE_STATES）對著幹，係同一款假綠。改為：發指令 → 等 15s → 重讀
+        # 狀態，真係入返 _ALIVE_STATES 才 RENEWED；重讀仍然唔係就 UNKNOWN
+        # （renew-kit v0.5.3 只有 FAILED 會令 rc=1，UNKNOWN 唔會整紅 job）。
+        time.sleep(POWER_SETTLE_SEC)
+        state2, uptime2 = _read_state(sid, acc["key"])
+        if state2 in _ALIVE_STATES:
+            report.add(row, Outcome.RENEWED,
+                       detail=f"伺服器原本 {state} → 已發開機指令，{POWER_SETTLE_SEC}s 後 "
+                              f"{state2}（uptime {uptime2 // 3_600_000}h）· 面板 API 正常（{who}）")
+        else:
+            report.add(row, Outcome.UNKNOWN,
+                       detail=f"已發開機指令，但 {POWER_SETTLE_SEC}s 後狀態仍係 "
+                              f"{state2} —— 未確認回到 running（唔當已保活）")
     return sid
 
 

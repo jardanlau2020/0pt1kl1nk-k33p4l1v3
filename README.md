@@ -20,6 +20,12 @@
 
 判據（唯一一套）：**面板 API 正常** 而且 **實例 `current_state` ∈ {running, starting}**。
 
+- 實例離線時會發 `POST …/power {"signal":"start"}`，然後**等 15 秒重讀狀態**
+  （`OPTIKLINK_POWER_SETTLE_SEC` 可改，0 = 跳過重讀）：真回到 `running/starting`
+  才寫 ✅「已保活」，否則寫 ❓「未確認回到 running」——**唔會發綠燈**。
+  「指令已發出」≠「狀態已恢復」，本倉自己就係假綠重災區，唔可以再造同一款。
+- ❓（UNKNOWN）唔會令 run 變紅；只有 🚨（FAILED，例如 API Key 被拒 401）會。
+
 拆走之後唔再需要嘅：`DISCORD_TOKEN` / `OPTIKLINK02_DISCORD_TOKEN`、`SUB_URL`、
 住宅出口（`setup_proxy.sh`）、有頭瀏覽器 + chromedriver（`pip seleniumbase` /
 `xvfb` / `xdotool` / `scrot`）。`browser_verify.py` 同 `setup_proxy.sh` 仍然留喺
