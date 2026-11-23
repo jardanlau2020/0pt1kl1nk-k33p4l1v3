@@ -1,16 +1,16 @@
-﻿name: OptikLink Keepalive
+name: OptikLink Keepalive
 
-# 2026-10-14 鏂板缓銆?
-# 绔欐柟瑕忓墖锛圱oS 鍘熸枃锛夛細鍏嶈不姗熻銆屾瘡 3 鏃ョ櫥鍏ヤ竴娆′富 dashboard銆嶏紝鍚﹀墖浼烘湇鍣ㄦ渻
-# 璁?offline銆侀€ｇ簩 7 鏃ュ唶鐧诲叆灏辨渻**鐩存帴鍒**锛涜€屼笖鏄庢枃瀵€岀櫥鍏ラ亰鎴查潰鏉垮敂绠椼€嶃€?
-# 鎴戝搵鐓?**姣?2 鏃?*璺戜竴娆★紙鐣欒冻绶╄锛夆€斺€?UTC 03:00 = 鍖椾含 11:00銆?
+# 2026-10-14 新建。
+# 站方規則（ToS 原文）：免費機要「每 3 日登入一次主 dashboard」，否則伺服器會
+# 變 offline、連續 7 日冇登入就會**直接刪機**；而且明文寫「登入遊戲面板唔算」。
+# 我哋照 **每 2 日**跑一次（留足緩衝）—— UTC 03:00 = 北京 11:00。
 on:
   schedule:
     - cron: '0 3 */2 * *'
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "鍙畝锛堝敂闁嬫銆佸敂鎻愪氦浠讳綍鍢級"
+        description: "只讀（唔開機、唔提交任何嘢）"
         type: boolean
         default: false
 
@@ -23,46 +23,46 @@ concurrency:
 
 jobs:
   keepalive:
-    name: OptikLink 淇濇椿
+    name: OptikLink 保活
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: 妾㈠嚭浠ｇ⒓
+      - name: 檢出代碼
         uses: actions/checkout@v7
 
-      # 鍏╄粚閮借窇锛?
-      #   杌?1 闈㈡澘灞?= Pterodactyl Client API Key锛堥浂棰ㄩ毆锛屾鎴?IP 閮介€氾級
-      #   杌?2 dashboard 灞?= Discord OAuth锛堢珯鏂圭湡姝ｈ姹傚槄銆岀櫥鍏ヤ繚娲汇€嶏級
-      # setup-command 鏈冨厛璧蜂綇瀹呭嚭鍙ｏ紙cfnew 瀹跺 / mihomo锛夛紝鍥犵偤 optiklink.com
-      # 灏嶆鎴?IP 鍥?CF 403锛涜捣鍞斿埌閮藉敂鏈冩嫋鍐?job锛坈ontinue-on-error + 鑵虫湰鑷繁 exit 0锛夈€?
-      - name: 鍩疯淇濇椿锛坮enew-kit锛?
+      # 兩軌都跑：
+      #   軌 1 面板層 = Pterodactyl Client API Key（零風險，機房 IP 都通）
+      #   軌 2 dashboard 層 = Discord OAuth（站方真正要求嘅「登入保活」）
+      # setup-command 會先起住宅出口（cfnew 家宽 / mihomo），因為 optiklink.com
+      # 對機房 IP 回 CF 403；起唔到都唔會拖冧 job（continue-on-error + 腳本自己 exit 0）。
+      - name: 執行保活（renew-kit）
         uses: jardanlau2020/renew-kit/.github/actions/renew@v0.6.0
         with:
           script: keepalive.py
           python-version: "3.12"
           renewkit-ref: v0.6.0
-          # pysocks = requests 鐢?socks5h:// 浠ｇ悊蹇呴渶锛泂eleniumbase = 閬?Quick Verification
-          # 锛堥毃姗熸暩瀛搁 + 鐪?Turnstile锛夎鐪熉锋湁闋€忚鍣?+ OS 绱氭粦榧犻粸鎿?
+          # pysocks = requests 用 socks5h:// 代理必需；seleniumbase = 過 Quick Verification
+          # （隨機數學題 + 真 Turnstile）要真·有頭瀏覽器 + OS 級滑鼠點擊
           pip-packages: "requests pysocks seleniumbase"
           apt-packages: "xvfb x11-utils xdotool scrot fonts-noto-cjk"
           setup-command: |
             seleniumbase install chromedriver || true
             bash ./setup_proxy.sh || true
           setup-continue-on-error: "true"
-          # 鏈夐牠鐎忚鍣ㄨ鏈夎櫅鎿’绀猴紱xvfb-run 鍖呬綇鎴愭敮鑵虫湰
+          # 有頭瀏覽器要有虛擬顯示；xvfb-run 包住成支腳本
           command: 'xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" python keepalive.py'
           artifact-paths: |
             dashboard_fail.png
             dashboard_fail.html
           artifact-name: optiklink-artifacts
-          # 鑵虫湰鑷繁鐧?TG锛堝付闈㈡澘閫ｇ祼锛夛紝鍞旇 renew-kit 鍐嶇櫦涓€娆″厹搴?
+          # 腳本自己發 TG（帶面板連結），唔要 renew-kit 再發一次兜底
           notify-on-failure: "false"
         env:
-          # 鈹€鈹€ 甯宠櫉 01 鈹€鈹€ 娌跨敤 2026-10-15 涔嬪墠鍢呴€氱敤 secret 鍚嶏紙鍞斾娇閲嶈布鎲戞摎锛?
+          # ── 帳號 01 ── 沿用 2026-10-15 之前嘅通用 secret 名（唔使重貼憑據）
           OPTIKLINK_API_KEY: ${{ secrets.OPTIKLINK_API_KEY }}
           OPTIKLINK_SERVER_ID: ${{ secrets.OPTIKLINK_SERVER_ID }}
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
-          # 鈹€鈹€ 甯宠櫉 02 鈹€鈹€ 鏂板懡鍚嶏紙鑵虫湰瑾?{PREFIX}_API_KEY / _SERVER_ID / _DISCORD_TOKEN锛?
+          # ── 帳號 02 ── 新命名（腳本認 {PREFIX}_API_KEY / _SERVER_ID / _DISCORD_TOKEN）
           OPTIKLINK02_API_KEY: ${{ secrets.OPTIKLINK02_API_KEY }}
           OPTIKLINK02_SERVER_ID: ${{ secrets.OPTIKLINK02_SERVER_ID }}
           OPTIKLINK02_DISCORD_TOKEN: ${{ secrets.OPTIKLINK02_DISCORD_TOKEN }}
@@ -70,4 +70,3 @@ jobs:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
-
