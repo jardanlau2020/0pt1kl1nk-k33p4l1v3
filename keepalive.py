@@ -363,8 +363,48 @@ def _looks_like_net_error(*texts: str) -> bool:
     return any(sig in blob for sig in NET_ERROR_SIGNS)
 
 
+#: 實例「算活著」的狀態。starting = 剛剛被 track_panel 發開機指令，正在起，
+# 唔應該當失敗（每日第一輪幾乎必然見到 starting）。
+_ALIVE_STATES = ("running", "starting")
+
+
+def _instance_state(acc: dict) -> tuple[str, int]:
+    """讀該帳號關聯伺服器嘅 current_state，回 (state, uptime_ms)。
+
+    讀唔到就回 ("unknown", 0)，由調用方決定點寫。
+    2026-11-23 加：原本 dashboard 層只認「登入成功」，即使實例係 offline 都照寫
+    「已保活」—— 登入只證明 cookie 有效，唔證明機器喺度跑。
+    """
+    if not acc.get("key"):
+        return "unknown", 0
+    try:
+        rs = _panel_get("/api/client", acc["key"]).json().get("data", []) or []
+    except Exception:
+        return "unknown", 0
+    srv = None
+    if acc.get("sid"):
+        srv = next((s for s in rs
+                    if (s.get("attributes") or {}).get("identifier") == acc["sid"]), None)
+    srv = srv or (rs[0] if rs else None)
+    if not srv:
+        return "unknown", 0
+    sid = (srv.get("attributes") or {}).get("identifier")
+    if not sid:
+        return "unknown", 0
+    try:
+        st = _panel_get(f"/api/client/servers/{sid}/resources",
+                        acc["key"]).json().get("attributes", {})
+        return ((st.get("current_state") or "unknown"),
+                int((st.get("resources") or {}).get("uptime") or 0))
+    except Exception:
+        return "unknown", 0
+
+
 def _dashboard_once(acc: dict) -> tuple[bool, str, bool]:
     """跑一次 dashboard 保活。回傳 (成功, 說明, 係唔係環境性失敗)。
+
+    「成功」= 登入成功 **而且** 實例狀態係 running/starting（2026-11-23 起）。
+    只登入唔算保活：cookie 有效但機器 offline 嘅情況以前會寫成「已保活」。
 
     環境性失敗（住宅出口斷線、Discord 連唔到）＝transient，唔應該標紅叫人處理；
     認證性失敗（token 失效、驗證被拒）＝要人手，標紅。
@@ -410,12 +450,25 @@ def _dashboard_once(acc: dict) -> tuple[bool, str, bool]:
         except Exception as exc:
             print(f"  ⚠️ 重新授權失敗（{type(exc).__name__}），用返舊 callback 試")
         ok, detail = _browser_verify(fresh)
+        state_dead = False
+        if ok:
+            # 2026-11-23：同上 —— 有頭瀏覽器過咗驗證只證明登入，仲要確認實例喺跑。
+            state, uptime = _instance_state(acc)
+            if state in _ALIVE_STATES:
+                detail = f"{detail} · 伺服器 {state}（uptime {uptime // 3_600_000}h）"
+            elif state == "unknown":
+                detail = f"{detail} · 實例狀態未核（面板讀唔到）"
+            else:
+                ok = False
+                state_dead = True
+                detail = f"{detail} · 但實例 state={state}（未運行）—— 只算登入，唔算保活"
         # 2026-11-13：dashboard 層除「憑證問題」以外，一律當 transient（靜默、下次再試）。
         # 實測同一帳號換 KR-家宽-01/02/04 都時中時唔中，仲會出現 TimeoutExpired，
         # 全部屬節點／CF／瀏覽器環境，唔應該叫人處理。
         _cred_bad = ("401" in detail or "Discord 授權" in detail
                      or "token 失效" in detail or "API Key 被拒" in detail)
-        transient = not _cred_bad
+        # 實例真係唔喺度跑係明確狀態，唔屬環境抖動 —— 一定要標紅叫人睇。
+        transient = not _cred_bad and not state_dead
         return ok, detail, transient
 
     try:
@@ -431,7 +484,17 @@ def _dashboard_once(acc: dict) -> tuple[bool, str, bool]:
         m = re.search(r"([A-Za-z0-9_.]{2,32}#\d+)", d.text)
         if m:
             user = f"（{m.group(1)}）"
-        return True, f"Discord OAuth 登入成功，已刷新保活（{now_local()}）{user}", False
+        # 2026-11-23：登入成功 ≠ 保活完成。必須同時確認實例在跑。
+        state, uptime = _instance_state(acc)
+        if state in _ALIVE_STATES:
+            return True, (f"Discord OAuth 登入成功，已刷新保活（{now_local()}）{user}"
+                          f" · 伺服器 {state}（uptime {uptime // 3_600_000}h）"), False
+        if state == "unknown":
+            # 面板讀唔到就唔否定登入結論，但要如實寫「未核」，唔可以寫成已保活。
+            return True, (f"Discord OAuth 登入成功，已刷新保活（{now_local()}）{user}"
+                          " · 實例狀態未核（面板讀唔到）"), False
+        return False, (f"登入成功但實例 state={state}（未運行）{user}"
+                       " —— 只算登入，唔算保活"), False
     # 2026-10-27：先分清楚「網絡層死」同「真係未登入」。
     # 住宅節點中途斷線時，GET 有時唔拋 exception 而是回錯誤頁／空白頁，
     # 呢個情況唔應該叫用戶去換 token。
