@@ -1,9 +1,29 @@
 name: OptikLink Keepalive
 
-# 2026-10-14 新建。
-# 站方規則（ToS 原文）：免費機要「每 3 日登入一次主 dashboard」，否則伺服器會
-# 變 offline、連續 7 日冇登入就會**直接刪機**；而且明文寫「登入遊戲面板唔算」。
-# 我哋照 **每 2 日**跑一次（留足緩衝）—— UTC 03:00 = 北京 11:00。
+# 2026-10-14 新建；2026-11-23 改版（砍 dashboard 層 Discord OAuth，只留面板 API 軌）。
+#
+# ── 為什麼原本要有 dashboard 層（以下係判據依據，唔好刪）────────────────────
+# 站方規則（ToS 原文）：
+#   > Login once every 3 days to keep your free servers online … otherwise in
+#   > 7 days our system will delete your servers completely.
+#   > **Logging into the game panel does not count — YOU MUST login to the
+#   >  main dashboard.**
+# 即係：**登入遊戲面板唔算數**，要登入主 dashboard（`optiklink.net`，Discord OAuth）。
+# 舊版就係為咗滿足呢句，做咗 dashboard 層：Discord OAuth 換會話 +
+# 有頭瀏覽器過 Quick Verification。
+#
+# ── 為什麼 2026-11-23 砍走（按總管指示）────────────────────────────────────
+# 實跑一個月，個結構變成「Discord token 一失效就整條線報紅 → 有人手動換 token
+# 才轉綠」（11-19 / 11-21 / 11-23 同因第 3 次以上），而同一時刻面板
+# Pterodactyl Client API Key 一直有效、實例一直 running。故改為單軌：
+# 判據 = 面板 API 正常 + 實例 running/starting。
+#
+# ⚠️ **風險未消**：上面嗰句 ToS 明文寫「登入遊戲面板唔算」，即係面板側證據
+#   天然唔可以豁免 dashboard 登入要求。本改動係按總管指示執行，**需要至少
+#   3–7 日實測**（睇實例有冇變 offline / 被刪）才能確認站方係唔係真嘅只認
+#   dashboard 登入。實測期內如見 offline，即刻討論加返 guard。
+#
+# 仍然每 2 日跑一次（留足緩衝）—— UTC 03:00 = 北京 11:00。
 on:
   schedule:
     - cron: '0 3 */2 * *'
@@ -30,43 +50,26 @@ jobs:
       - name: 檢出代碼
         uses: actions/checkout@v7
 
-      # 兩軌都跑：
-      #   軌 1 面板層 = Pterodactyl Client API Key（零風險，機房 IP 都通）
-      #   軌 2 dashboard 層 = Discord OAuth（站方真正要求嘅「登入保活」）
-      # setup-command 會先起住宅出口（cfnew 家宽 / mihomo），因為 optiklink.com
-      # 對機房 IP 回 CF 403；起唔到都唔會拖冧 job（continue-on-error + 腳本自己 exit 0）。
+      # 單軌：面板層 = Pterodactyl Client API Key。
+      # 面板 API 由機房 IP 直連完全正常（實測 200），唔需要住宅出口、唔需要瀏覽器，
+      # 所以 setup_proxy.sh / seleniumbase / xvfb / chromedriver 全部唔再叫。
       - name: 執行保活（renew-kit）
         uses: jardanlau2020/renew-kit/.github/actions/renew@v0.5.3
         with:
           script: keepalive.py
           python-version: "3.12"
           renewkit-ref: v0.5.3
-          # pysocks = requests 用 socks5h:// 代理必需；seleniumbase = 過 Quick Verification
-          # （隨機數學題 + 真 Turnstile）要真·有頭瀏覽器 + OS 級滑鼠點擊
-          pip-packages: "requests pysocks seleniumbase"
-          apt-packages: "xvfb x11-utils xdotool scrot fonts-noto-cjk"
-          setup-command: |
-            seleniumbase install chromedriver || true
-            bash ./setup_proxy.sh || true
-          setup-continue-on-error: "true"
-          # 有頭瀏覽器要有虛擬顯示；xvfb-run 包住成支腳本
-          command: 'xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" python keepalive.py'
-          artifact-paths: |
-            dashboard_fail.png
-            dashboard_fail.html
-          artifact-name: optiklink-artifacts
+          pip-packages: "requests"
+          command: 'python keepalive.py'
           # 腳本自己發 TG（帶面板連結），唔要 renew-kit 再發一次兜底
           notify-on-failure: "false"
         env:
           # ── 帳號 01 ── 沿用 2026-10-15 之前嘅通用 secret 名（唔使重貼憑據）
           OPTIKLINK_API_KEY: ${{ secrets.OPTIKLINK_API_KEY }}
           OPTIKLINK_SERVER_ID: ${{ secrets.OPTIKLINK_SERVER_ID }}
-          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
-          # ── 帳號 02 ── 新命名（腳本認 {PREFIX}_API_KEY / _SERVER_ID / _DISCORD_TOKEN）
+          # ── 帳號 02 ── 新命名（腳本認 {PREFIX}_API_KEY / _SERVER_ID）
           OPTIKLINK02_API_KEY: ${{ secrets.OPTIKLINK02_API_KEY }}
           OPTIKLINK02_SERVER_ID: ${{ secrets.OPTIKLINK02_SERVER_ID }}
-          OPTIKLINK02_DISCORD_TOKEN: ${{ secrets.OPTIKLINK02_DISCORD_TOKEN }}
-          SUB_URL: ${{ secrets.SUB_URL }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
