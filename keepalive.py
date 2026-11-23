@@ -53,7 +53,7 @@ import urllib.parse
 
 import requests
 
-from renewkit import Outcome, RenewReport, shorten
+from renewkit import Outcome, RenewReport, shorten, verdict
 from renewkit import env
 from renewkit.timeutil import now_local
 
@@ -581,6 +581,8 @@ def main() -> int:
     if not accounts:
         report.add("配置", Outcome.FAILED,
                    detail="冇任何帳號憑據（設 OPTIKLINK01_API_KEY / OPTIKLINK02_API_KEY …）")
+        verdict.record(report.worst, detail=" | ".join(
+            f"{r.name}:{r.outcome.value}" for r in report.results))
         return report.finish(notify_tg=True)
 
     for acc in accounts:
@@ -588,6 +590,9 @@ def main() -> int:
         track_panel(report, acc)
         track_dashboard(report, acc)
 
+    # 落判据给 renew-kit 的 Gate 步骤读：判据与下面 finish() 的退出码同源同口径。
+    verdict.record(report.worst, detail=" | ".join(
+        f"{r.name}:{r.outcome.value}" for r in report.results))
     # 2026-11-09：上游故障（住宅節點質素浮動）只寫 log，唔發 TG；
     # 成功與真失敗照樣通知，免得撞到差節點就嘈一次。
     return report.finish(notify_tg=(report.worst != Outcome.TRANSIENT))
