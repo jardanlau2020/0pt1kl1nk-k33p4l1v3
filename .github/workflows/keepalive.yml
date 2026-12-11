@@ -36,11 +36,11 @@ jobs:
       # setup-command 會先起住宅出口（cfnew 家宽 / mihomo），因為 optiklink.com
       # 對機房 IP 回 CF 403；起唔到都唔會拖冧 job（continue-on-error + 腳本自己 exit 0）。
       - name: 執行保活（renew-kit）
-        uses: jardanlau2020/renew-kit/.github/actions/renew@v0.6.0
+        uses: jardanlau2020/renew-kit/.github/actions/renew@v0.7.0
         with:
           script: keepalive.py
           python-version: "3.12"
-          renewkit-ref: v0.6.0
+          renewkit-ref: v0.7.0
           # pysocks = requests 用 socks5h:// 代理必需；seleniumbase = 過 Quick Verification
           # （隨機數學題 + 真 Turnstile）要真·有頭瀏覽器 + OS 級滑鼠點擊
           pip-packages: "requests pysocks seleniumbase"

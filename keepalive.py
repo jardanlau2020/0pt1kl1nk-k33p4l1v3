@@ -30,7 +30,7 @@ OptikLink 個遊戲面板係 Pterodactyl（`control.optiklink.net`），免費�
 ------------------------------------------------------------------
   {PREFIX}_API_KEY          必填。Pterodactyl Client API Key（`ptlc_` 或裸 key）
   {PREFIX}_SERVER_ID        選填。唔填自動攞該帳號第一台
-  {PREFIX}_DISCORD_TOKEN    選填。冇就只跑軌 1（會報 UNKNOWN 提醒）
+  {PREFIX}_DISCORD_TOKEN    選填。冇就只跑軌 1（會報 NEEDS_HUMAN：需人補 Discord token）
   **兼容舊名**：OptikLink01 如果冇 `OPTIKLINK01_*`，會退回用 `OPTIKLINK_API_KEY` /
   `OPTIKLINK_SERVER_ID` / `DISCORD_TOKEN`（2026-10-15 之前嘅命名），唔使重貼憑據。
 
@@ -192,7 +192,7 @@ def track_panel(report: RenewReport, acc: dict) -> str:
     elif DRY_RUN:
         report.add(row, Outcome.SKIPPED, detail=f"伺服器 {state} · DRY_RUN 唔開機")
     elif not AUTOSTART:
-        report.add(row, Outcome.UNKNOWN, detail=f"伺服器 {state}（AUTOSTART=0，唔動手）")
+        report.add(row, Outcome.NEEDS_HUMAN, detail=f"伺服器 {state}（AUTOSTART=0，唔動手）· 需人開機")
     else:
         try:
             p = requests.post(f"{PANEL}/api/client/servers/{sid}/power",
@@ -515,7 +515,7 @@ def track_dashboard(report: RenewReport, acc: dict) -> None:
     label = acc["label"]
     row = f"{label} · dashboard"
     if not acc["dtok"]:
-        report.add(row, Outcome.UNKNOWN,
+        report.add(row, Outcome.NEEDS_HUMAN,
                    detail="未配置 DISCORD_TOKEN（路線 A）—— 官方要求嘅登入保活未做")
         return
 
@@ -595,6 +595,8 @@ def main() -> int:
         f"{r.name}:{r.outcome.value}" for r in report.results))
     # 2026-11-09：上游故障（住宅節點質素浮動）只寫 log，唔發 TG；
     # 成功與真失敗照樣通知，免得撞到差節點就嘈一次。
+    # 2026-12-11：NEEDS_HUMAN（AUTOSTART=0 / 未配 Discord token）唔屬 TRANSIENT，照發 TG ——
+    # 平台側要人動手，靜默等於冇人知。
     return report.finish(notify_tg=(report.worst != Outcome.TRANSIENT))
 
 
@@ -614,8 +616,9 @@ def render_tg(report: RenewReport) -> str:
 
 def _status_word(report: RenewReport) -> str:
     return {Outcome.RENEWED: "已保活", Outcome.SKIPPED: "狀態正常",
-            Outcome.ALREADY_MAX: "無需操作", Outcome.UNKNOWN: "要留意",
-            Outcome.TRANSIENT: "上游故障", Outcome.FAILED: "需要處理"}[report.worst]
+            Outcome.ALREADY_MAX: "無需操作", Outcome.NEEDS_HUMAN: "要人開機／補 token",
+            Outcome.UNKNOWN: "讀唔到面板", Outcome.TRANSIENT: "上游故障",
+            Outcome.FAILED: "需要處理"}[report.worst]
 
 
 if __name__ == "__main__":
